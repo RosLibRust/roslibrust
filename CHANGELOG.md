@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   allowing the name to be reused with a different type. Typed and dynamic handles share ownership.
 - Concurrent mock topic creation now atomically checks and reuses registrations, preventing
   disconnected channels or conflicting types from overwriting each other.
+- Native ROS 1 service clients and servers now use the TCPROS error string format, preserving
+  service failure messages when communicating with other ROS 1 implementations.
 
 ### Changed
 

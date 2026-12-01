@@ -239,21 +239,48 @@ impl ServiceClientLink {
             let body = tcpros::receive_body(stream).await?;
             Ok(body)
         } else {
-            // Parse an error message as the body
             let error_body = tcpros::receive_body(stream).await?;
-            let err_msg: String =
-                roslibrust_serde_rosmsg::from_slice(&error_body).map_err(|err| {
-                    log::error!("Failed to parse service call error message: {err}");
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "Failed to parse service call error message",
-                    )
-                })?;
+            let err_msg = decode_service_error(&error_body)?;
             // TODO probably specific error type for this
             Err(std::io::Error::other(format!(
                 "Failure response from service server: {err_msg}"
             )))
         }
+    }
+}
+
+fn decode_service_error(body: &[u8]) -> std::io::Result<String> {
+    // The body is a length-prefixed string without an outer ROS message length.
+    // ROS Noetic's rospy encodes the error string as UTF-8 on Python 3.
+    // https://github.com/ros/ros_comm/blob/noetic-devel/clients/rospy/src/rospy/impl/tcpros_service.py#L612-L621
+    let len = u32::try_from(body.len())
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    roslibrust_serde_rosmsg::from_slice_known_length(body, len).map_err(|err| {
+        log::error!("Failed to parse service call error message: {err}");
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Failed to parse service call error message",
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_service_error;
+
+    #[test]
+    fn tcpros_service_failure_preserves_error_text() {
+        assert_eq!(
+            decode_service_error(b"\x05\0\0\0caf\xc3\xa9").unwrap(),
+            "café"
+        );
+        assert_eq!(decode_service_error(b"\0\0\0\0").unwrap(), "");
+    }
+
+    #[test]
+    fn tcpros_service_failure_rejects_truncated_error_text() {
+        let error = decode_service_error(b"\x02\0\0\0a").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     }
 }
 
