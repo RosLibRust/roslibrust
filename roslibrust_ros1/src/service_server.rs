@@ -227,15 +227,14 @@ impl ServiceServerLink {
                 Ok(Err(e)) => {
                     warn!("Error from user service method for {service_name}: {e:?}");
 
-                    let error_string = format!("{e:?}");
-                    let Ok(error_len) = u32::try_from(error_string.len()) else {
-                        error!("Service error message for {service_name} exceeds the TCPROS length limit");
-                        return;
+                    let response = match encode_service_error(&format!("{e:?}")) {
+                        Ok(response) => response,
+                        Err(err) => {
+                            error!("Failed to encode service error for {service_name}: {err}");
+                            return;
+                        }
                     };
-                    // A failure response is a zero flag and one length-prefixed string.
-                    stream.write_u8(0).await.unwrap();
-                    stream.write_u32_le(error_len).await.unwrap();
-                    stream.write_all(error_string.as_bytes()).await.unwrap();
+                    stream.write_all(&response).await.unwrap();
                 }
                 // Error from tokio
                 Err(e) => {
@@ -260,56 +259,26 @@ impl ServiceServerLink {
     }
 }
 
+fn encode_service_error(message: &str) -> std::io::Result<Vec<u8>> {
+    u32::try_from(message.len())
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
+    // A failure response starts with a zero status byte and contains a single ROS string.
+    let mut response = vec![0];
+    roslibrust_serde_rosmsg::to_writer_skip_length(&mut response, &message)
+        .map_err(|err| std::io::Error::other(err.to_string()))?;
+    Ok(response)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use tokio::{io::AsyncReadExt, net::TcpStream};
+    use super::encode_service_error;
 
-    #[tokio::test]
-    async fn tcpros_service_failure_has_one_length_prefix() {
-        const SERVICE_TYPE: &str = "std_srvs/Trigger";
-        const MD5SUM: &str = "937c9679a518e3a18d831e57125ea522";
-        let message = "service refused: café";
-        let server = ServiceServerLink::new(
-            Box::new(move |_| Err(std::io::Error::other(message).into())),
-            Ipv4Addr::LOCALHOST,
-            Name::new("/test_service").unwrap(),
-            Name::new("/test_server").unwrap(),
-            SERVICE_TYPE.into(),
-            MD5SUM.into(),
-            String::new(),
-        )
-        .await
-        .unwrap();
-
-        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port()))
-            .await
-            .unwrap();
-        let header = ConnectionHeader {
-            caller_id: "/test_client".into(),
-            latching: false,
-            msg_definition: String::new(),
-            md5sum: Some(MD5SUM.into()),
-            service: Some("/test_service".into()),
-            topic: None,
-            topic_type: SERVICE_TYPE.into(),
-            tcp_nodelay: false,
-            persistent: None,
-        };
-        client
-            .write_all(&header.to_bytes(false).unwrap())
-            .await
-            .unwrap();
-        tcpros::receive_header(&mut client).await.unwrap();
-        client.write_u32_le(0).await.unwrap(); // Empty Trigger request.
-
-        assert_eq!(client.read_u8().await.unwrap(), 0);
-        let len = client.read_u32_le().await.unwrap() as usize;
-        let mut body = vec![0; len];
-        client.read_exact(&mut body).await.unwrap();
+    #[test]
+    fn tcpros_service_failure_has_one_length_prefix() {
         assert_eq!(
-            body,
-            format!("{:?}", std::io::Error::other(message)).as_bytes()
+            encode_service_error("café").unwrap(),
+            b"\0\x05\0\0\0caf\xc3\xa9"
         );
+        assert_eq!(encode_service_error("").unwrap(), b"\0\0\0\0\0");
     }
 }
