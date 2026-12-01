@@ -35,7 +35,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-de858587.js";
+            window.path_to_searchindex_js = "searchindex-1b981d9f.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-d41a44ba.js"></script>
@@ -344,6 +344,11 @@ Traditionally testing ROS nodes involves either:</p>
 The second approach is brittle, slow, and often a bottle neck for test times.</p>
 <p>RosLibRust provides a mock implementation of ROS for testing that allows deterministic “time traveling” tests.
 See <a href="extended_getting_started.html#writing-tests-for-our-node">extended getting started guide</a> for an example.</p>
+<p>When testing with <code>MockRos</code>, keep publisher, subscriber, and service server handles alive for as
+long as their registrations are needed. Dropping the last handle removes the registration from
+the mock graph. For services, bind the result of <code>advertise_service</code> to a variable such as
+<code>let _server = ...;</code>; <code>let _ = ...;</code> discards it immediately. Service server clones share the same
+registration, and advertising the same service again while a handle is alive returns an error.</p>
 
                     </main>
 
