@@ -227,11 +227,14 @@ impl ServiceServerLink {
                 Ok(Err(e)) => {
                     warn!("Error from user service method for {service_name}: {e:?}");
 
-                    let error_string = format!("{:?}", e);
-                    let error_bytes = roslibrust_serde_rosmsg::to_vec(&error_string).unwrap();
-                    // Use separate writes instead of concat() to avoid allocation
-                    stream.write_all(&[0u8]).await.unwrap();
-                    stream.write_all(&error_bytes).await.unwrap();
+                    let response = match encode_service_error(&format!("{e:?}")) {
+                        Ok(response) => response,
+                        Err(err) => {
+                            error!("Failed to encode service error for {service_name}: {err}");
+                            return;
+                        }
+                    };
+                    stream.write_all(&response).await.unwrap();
                 }
                 // Error from tokio
                 Err(e) => {
@@ -253,5 +256,29 @@ impl ServiceServerLink {
                 break;
             }
         }
+    }
+}
+
+fn encode_service_error(message: &str) -> std::io::Result<Vec<u8>> {
+    u32::try_from(message.len())
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
+    // A failure response starts with a zero status byte and contains a single ROS string.
+    let mut response = vec![0];
+    roslibrust_serde_rosmsg::to_writer_skip_length(&mut response, &message)
+        .map_err(|err| std::io::Error::other(err.to_string()))?;
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encode_service_error;
+
+    #[test]
+    fn tcpros_service_failure_has_one_length_prefix() {
+        assert_eq!(
+            encode_service_error("café").unwrap(),
+            b"\0\x05\0\0\0caf\xc3\xa9"
+        );
+        assert_eq!(encode_service_error("").unwrap(), b"\0\0\0\0\0");
     }
 }
