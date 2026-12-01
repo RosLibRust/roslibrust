@@ -235,20 +235,57 @@ impl ServiceClientLink {
             let body = tcpros::receive_body(stream).await?;
             Ok(body)
         } else {
-            // Parse an error message as the body
+            // TCPROS failure bodies contain a single length prefix followed by UTF-8 text.
             let error_body = tcpros::receive_body(stream).await?;
-            let err_msg: String =
-                roslibrust_serde_rosmsg::from_slice(&error_body).map_err(|err| {
-                    log::error!("Failed to parse service call error message: {err}");
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "Failed to parse service call error message",
-                    )
-                })?;
+            let err_msg = std::str::from_utf8(&error_body[4..]).map_err(|err| {
+                log::error!("Failed to parse service call error message: {err}");
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Failed to parse service call error message",
+                )
+            })?;
             // TODO probably specific error type for this
             Err(std::io::Error::other(format!(
                 "Failure response from service server: {err_msg}"
             )))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn tcpros_service_failure_preserves_error_text() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+
+        for message in ["service rejected: café", ""] {
+            // TCPROS failure frames are a zero flag followed by a length-prefixed string.
+            server.write_u8(0).await.unwrap();
+            server.write_u32_le(message.len() as u32).await.unwrap();
+            server.write_all(message.as_bytes()).await.unwrap();
+
+            let (response_tx, response_rx) = oneshot::channel();
+            ServiceClientLink::handle_service_call(
+                &mut client,
+                "/test_service",
+                (vec![0; 4], response_tx),
+            )
+            .await;
+            let error = response_rx.await.unwrap().unwrap_err();
+            let Error::IoError(error) = error else {
+                panic!("Expected a service I/O error, got {error:?}");
+            };
+            assert_eq!(
+                error.to_string(),
+                format!("Failure response from service server: {message}")
+            );
         }
     }
 }

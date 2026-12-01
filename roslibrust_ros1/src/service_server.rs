@@ -227,11 +227,15 @@ impl ServiceServerLink {
                 Ok(Err(e)) => {
                     warn!("Error from user service method for {service_name}: {e:?}");
 
-                    let error_string = format!("{:?}", e);
-                    let error_bytes = roslibrust_serde_rosmsg::to_vec(&error_string).unwrap();
-                    // Use separate writes instead of concat() to avoid allocation
-                    stream.write_all(&[0u8]).await.unwrap();
-                    stream.write_all(&error_bytes).await.unwrap();
+                    let error_string = format!("{e:?}");
+                    let Ok(error_len) = u32::try_from(error_string.len()) else {
+                        error!("Service error message for {service_name} exceeds the TCPROS length limit");
+                        return;
+                    };
+                    // A failure response is a zero flag and one length-prefixed string.
+                    stream.write_u8(0).await.unwrap();
+                    stream.write_u32_le(error_len).await.unwrap();
+                    stream.write_all(error_string.as_bytes()).await.unwrap();
                 }
                 // Error from tokio
                 Err(e) => {
@@ -253,5 +257,59 @@ impl ServiceServerLink {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{io::AsyncReadExt, net::TcpStream};
+
+    #[tokio::test]
+    async fn tcpros_service_failure_has_one_length_prefix() {
+        const SERVICE_TYPE: &str = "std_srvs/Trigger";
+        const MD5SUM: &str = "937c9679a518e3a18d831e57125ea522";
+        let message = "service refused: café";
+        let server = ServiceServerLink::new(
+            Box::new(move |_| Err(std::io::Error::other(message).into())),
+            Ipv4Addr::LOCALHOST,
+            Name::new("/test_service").unwrap(),
+            Name::new("/test_server").unwrap(),
+            SERVICE_TYPE.into(),
+            MD5SUM.into(),
+            String::new(),
+        )
+        .await
+        .unwrap();
+
+        let mut client = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port()))
+            .await
+            .unwrap();
+        let header = ConnectionHeader {
+            caller_id: "/test_client".into(),
+            latching: false,
+            msg_definition: String::new(),
+            md5sum: Some(MD5SUM.into()),
+            service: Some("/test_service".into()),
+            topic: None,
+            topic_type: SERVICE_TYPE.into(),
+            tcp_nodelay: false,
+            persistent: None,
+        };
+        client
+            .write_all(&header.to_bytes(false).unwrap())
+            .await
+            .unwrap();
+        tcpros::receive_header(&mut client).await.unwrap();
+        client.write_u32_le(0).await.unwrap(); // Empty Trigger request.
+
+        assert_eq!(client.read_u8().await.unwrap(), 0);
+        let len = client.read_u32_le().await.unwrap() as usize;
+        let mut body = vec![0; len];
+        client.read_exact(&mut body).await.unwrap();
+        assert_eq!(
+            body,
+            format!("{:?}", std::io::Error::other(message)).as_bytes()
+        );
     }
 }

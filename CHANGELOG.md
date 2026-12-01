@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- Native ROS 1 service clients and servers now use the TCPROS error string format, preserving
+  service failure messages when communicating with other ROS 1 implementations.
+
 ## 0.26.0 - September 25th, 2026
 
 ### Added
