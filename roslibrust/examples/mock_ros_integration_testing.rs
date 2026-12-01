@@ -17,8 +17,8 @@
 
 #[cfg(feature = "mock")]
 mod integration {
-    use roslibrust_test::ros1::{std_msgs, std_srvs};
     use roslibrust::{Publish, Ros, Service, ServiceProvider, Subscribe};
+    use roslibrust_test::ros1::{std_msgs, std_srvs};
     use std::sync::Arc;
     use tokio::sync::Mutex;
 
@@ -95,14 +95,15 @@ mod integration {
         tokio::spawn(pub_counter(ros.clone(), publisher_state.clone()));
         tokio::spawn(sub_counter(ros.clone(), subscriber_state.clone()));
 
-        ros.advertise_service::<std_srvs::SetBool, _>("/mission/enable", |req| {
-            Ok(std_srvs::SetBoolResponse {
-                success: req.data,
-                message: String::new(),
+        let _service = ros
+            .advertise_service::<std_srvs::SetBool, _>("/mission/enable", |req| {
+                Ok(std_srvs::SetBoolResponse {
+                    success: req.data,
+                    message: String::new(),
+                })
             })
-        })
-        .await
-        .expect("service setup");
+            .await
+            .expect("service setup");
 
         arm_and_report(ros)
             .await
@@ -155,14 +156,15 @@ mod integration {
             let tick = Instant::now();
             let ros = roslibrust::mock::MockRos::new();
 
-            ros.advertise_service::<std_srvs::SetBool, _>("/mission/enable", |req| {
-                Ok(std_srvs::SetBoolResponse {
-                    success: req.data,
-                    message: String::new(),
+            let _service = ros
+                .advertise_service::<std_srvs::SetBool, _>("/mission/enable", |req| {
+                    Ok(std_srvs::SetBoolResponse {
+                        success: req.data,
+                        message: String::new(),
+                    })
                 })
-            })
-            .await
-            .unwrap();
+                .await
+                .unwrap();
 
             let mut status_sub = ros
                 .subscribe::<std_msgs::String>("/mission/status")

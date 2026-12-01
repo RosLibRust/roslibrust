@@ -29,6 +29,8 @@ async fn test_my_node() {
 }
 ```
 
+Keep publisher, subscriber, and service server handles alive for as long as the test needs them. Dropping the last handle removes the topic or service from the mock graph.
+
 ## Examples
 
 See the [`mock_ros_integration_testing`](../roslibrust/examples/mock_ros_integration_testing.rs) example in the `roslibrust` crate for:
